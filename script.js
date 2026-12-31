@@ -1,65 +1,38 @@
-// Spotify API credentials
-const clientId = "a0db015f808f4095b36934136b6900b7";
-const clientSecret = "57ea7fc5edae4a478a3fce8b66f3733e";
-//Put your own credentials here
+// The Spotify credentials live in the Cloudflare Worker, never in this file
+const WORKER_URL = "https://damp-cloud-4921.ayandamhlauli0.workers.dev/";
 
-
-// The Document Object Model  Elements
-// Programming interface for web dev.
-
+// The Document Object Model elements
 const genreSelect = document.getElementById("genre");
 const yearSelect = document.getElementById("year");
 const searchInput = document.getElementById("search");
 const searchButton = document.getElementById("searchButton");
 const resultsTable = document.getElementById("resultsTable");
 
-// Get Spotify Access Token - from the documentation of spotify for developers page
-// https://developer.spotify.com/documentation/web-api/reference
-
-async function getAccessToken() {
-  const response = await fetch("https://accounts.spotify.com/api/token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Authorization: `Basic ${btoa(clientId + ":" + clientSecret)}`,
-    },
-    body: "grant_type=client_credentials",
-  });
-
-  const data = await response.json();
-  return data.access_token;
-}
-
-// Fetch Data from Spotify
+// Fetch data from Spotify through the Worker
 async function fetchSpotifyData(query, genre = "", year = new Date().getFullYear()) {
+  let q = query;
+  if (genre) q += ` genre:${genre}`;
+  if (year) q += ` year:${year}`;
+
   try {
-    const accessToken = await getAccessToken();
-
-    let url = `https://api.spotify.com/v1/search?q=${query}`;
-    if (genre) url += `+genre:${genre}`;
-    if (year) url += `+year:${year}`;
-    url += `&type=track&limit=10`;
-
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
+    const response = await fetch(`${WORKER_URL}?q=${encodeURIComponent(q.trim())}`);
+    if (!response.ok) throw new Error(`Search failed with status ${response.status}`);
 
     const data = await response.json();
     return data.tracks.items;
   } catch (error) {
     console.error("Error fetching Spotify data:", error);
+    return null; // null means the search failed, [] means nothing matched
   }
 }
 
-// Formating it in table format
+// Format the results as a table
 function renderResults(tracks) {
-  resultsTable.innerHTML = ""; 
+  resultsTable.innerHTML = "";
 
   if (!tracks || tracks.length === 0) {
-    resultsTable.innerHTML = "<tr><td colspan='4'>No results found</td></tr>";
+    const message = tracks ? "No results found" : "Search is unavailable. Please try again.";
+    resultsTable.innerHTML = `<tr><td colspan='4'>${message}</td></tr>`;
     return;
   }
 
@@ -80,47 +53,36 @@ function renderResults(tracks) {
     albumCell.textContent = track.album.name;
 
     const yearCell = document.createElement("td");
-    const releaseYear = new Date(track.album.release_date).getFullYear();
-    yearCell.textContent = releaseYear;
+    yearCell.textContent = new Date(track.album.release_date).getFullYear();
 
-    row.appendChild(titleCell);
-    row.appendChild(artistCell);
-    row.appendChild(albumCell);
-    row.appendChild(yearCell);
-
+    row.append(titleCell, artistCell, albumCell, yearCell);
     resultsTable.appendChild(row);
   });
 }
 
-// Genre Change
+// Genre change
 genreSelect.addEventListener("change", async () => {
   const genre = genreSelect.value;
   const year = yearSelect.value || new Date().getFullYear();
-  const tracks = await fetchSpotifyData("", genre, year);
-  renderResults(tracks);
+  renderResults(await fetchSpotifyData("", genre, year));
 });
 
-// Search Button Click
+// Search button click
 searchButton.addEventListener("click", async () => {
-  const query = searchInput.value;
+  const query = searchInput.value.trim();
   const genre = genreSelect.value;
   const year = yearSelect.value || new Date().getFullYear();
   const searchType = document.querySelector('input[name="searchType"]:checked').value;
 
   let searchQuery = query;
-  if (searchType === "artist") {
-    searchQuery = `artist:${query}`;
-  } else if (searchType === "album") {
-    searchQuery = `album:${query}`;
+  if (query && (searchType === "artist" || searchType === "album")) {
+    searchQuery = `${searchType}:${query}`;
   }
 
-  const tracks = await fetchSpotifyData(searchQuery, genre, year);
-  renderResults(tracks);
+  renderResults(await fetchSpotifyData(searchQuery, genre, year));
 });
 
-// Default Fetch (Top Songs of Current Year on Load)
+// Default fetch (tracks from the current year on load)
 document.addEventListener("DOMContentLoaded", async () => {
-  const year = new Date().getFullYear();
-  const tracks = await fetchSpotifyData("", "", year);
-  renderResults(tracks);
+  renderResults(await fetchSpotifyData("", "", new Date().getFullYear()));
 });
